@@ -1,0 +1,440 @@
+# Real runs, 27 Nov 2026 ~00:30-00:45 IST, macOS (Apple M4 Max). Episode 4 "Chai answers from your documents" (RAG + pgvector).
+# Same project as episodes 1-3 (my-first-chatbot: spring-ai-chat + chat-ui), copied from 03-chatbot-memory, then changed step by step.
+# Java 21 (OpenJDK 21.0.10, Homebrew build; any Java 21 works). Spring Boot 4.2.0, Spring AI 2.1.0-M1 (as start.spring.io wrote it in
+#   episode 1). New in this episode: spring-ai-starter-vector-store-pgvector 2.1.0-M1, spring-ai-rag 2.1.0-M1 (H2 removed).
+# Ollama 0.32.13: qwen3.5:4b (think=false, num-ctx=8192, temperature 0.7, unchanged) + nomic-embed-text (274 MB, 768 numbers per text).
+# PostgreSQL 18.7 (Homebrew, port 5433) + pgvector 0.8.2. Database chai, user chai, password chai.
+# Node.js v26.13.0, Vite 8.3.8. Ports: Spring 8080, Vite 5173, PostgreSQL 5433, Ollama 11434.
+# Two modes: "normal" (Ollama may use the GPU) and "CPU only" (--spring.ai.ollama.chat.num-gpu=0; ollama ps: qwen3.5:4b 100% CPU).
+# Chat page runs: headless Chromium at 1920x1080 types the message, presses Enter and measures "first words" (first text in the
+# answer bubble) and "done" (Send button back). Each "session" is ONE real conversation in a fresh page (its own chat id); the
+# screenshots in the video come from one session per demo, never spliced together. Times are wall-clock.
+# Answers are copied exactly as the model wrote them (including small mistakes); our comments are marked "# note".
+
+## Step 2: open the project (episode 3 code, unchanged), normal mode
+$ cd spring-ai-chat
+$ ./mvnw spring-boot:run
+00:31:09.821  com.zaxxer.hikari.pool.HikariPool        HikariPool-1 - Added connection conn0: url=jdbc:h2:file:./chai-memory user=
+00:31:09.971  c.h.s.SpringAiChatApplication            Started SpringAiChatApplication in 1.182 seconds (process running for 1.346)
+$ cd chat-ui          (second terminal)
+$ npm run dev
+  VITE v8.3.8  ready in 4644 ms
+  ➜  Local:   http://localhost:5173/
+Chat page: "What does our company's leave policy say?" then "Who is Pepper at Cloudberry Café?", 4 sessions.
+Chai did not know the leave policy in 4 of 4, and invented who Pepper is in 4 of 4 (Pepper is the café's cat, in the handbook we add later).
+  session A:
+   What does our company's leave policy say?  (first words 3.11 s, done 4.05 s)
+      I don't have access to your company's internal policies. Please check your employee handbook or HR website for the details. A simple example of checking a file in Java looks like this: `File file = new File("policy.txt");`.
+   Who is Pepper at Cloudberry Café?  (first words 0.39 s, done 1.08 s)
+      Pepper is a friendly robot who works as a barista at the café. She uses special sensors to make coffee just how you like it. Here is a simple Java method that shows how she might check your order: `String getDrink(String name) { return "Coffee for " + name; }`.
+  session B:
+   What does our company's leave policy say?  (first words 0.33 s, done 0.71 s)
+      I don't know your specific company rules because I only know how to teach you Java. You should check your employee handbook or HR website for the details.
+   Who is Pepper at Cloudberry Café?  (first words 0.38 s, done 1.30 s)
+      Pepper is a friendly character from the game Harry Potter who works at the Cautionary Cafe in Hogsmeade.
+      He serves drinks and talks about Hogwarts events while wearing a purple apron.
+      He is not related to our Java tutoring or Cloudberry Café unless you are making up your own story.
+  session C:
+   What does our company's leave policy say?  (first words 0.33 s, done 0.88 s)
+      I am Chai, and I can only teach you Java programming right now.
+      My company's rules about leaves are not part of my training.
+      Please ask me another question about writing code in Java!
+   Who is Pepper at Cloudberry Café?  (first words 0.39 s, done 0.86 s)
+      Pepper is one of the main characters in the book series by Annie Baker.
+      She is a teacher who helps students learn about math and reading in her classroom.
+      The stories focus on her life and the people she meets at the café.
+  session D:
+   What does our company's leave policy say?  (first words 0.33 s, done 1.03 s)
+      I am not Chai, the AI from HERE AND NOW AI that teaches you Java. My job is to help you learn programming concepts in simple terms. Please tell me what you want to learn about Java today.
+   Who is Pepper at Cloudberry Café?  (first words 0.33 s, done 0.82 s)
+      Pepper is a helpful character who guides you through learning at the Cloudberry Café. Think of her as a friendly friend ready to teach you new skills. She explains things clearly so you can understand them easily.
+
+## Step 7: create Chai's database (Homebrew PostgreSQL 18 on port 5433; your Mac user is the administrator)
+# note: psql = /opt/homebrew/opt/postgresql@18/bin/psql (postgresql@18 is keg-only)
+$ psql --version
+psql (PostgreSQL) 18.7 (Homebrew)
+$ psql -p 5433 -d postgres -c "CREATE ROLE chai LOGIN PASSWORD 'chai';"
+CREATE ROLE
+$ psql -p 5433 -d postgres -c "CREATE DATABASE chai OWNER chai;"
+CREATE DATABASE
+$ psql -p 5433 -d chai -c "CREATE EXTENSION IF NOT EXISTS vector;"
+CREATE EXTENSION
+$ psql -p 5433 -d chai -c "SELECT extname, extversion FROM pg_extension;"
+ extname | extversion 
+---------+------------
+ plpgsql | 1.0
+ vector  | 0.8.2
+(2 rows)
+# note: as the owner chai, CREATE EXTENSION IF NOT EXISTS vector only says it already exists:
+$ PGPASSWORD=chai psql -h localhost -p 5433 -U chai -d chai -c "CREATE EXTENSION IF NOT EXISTS vector;"
+NOTICE:  extension "vector" already exists, skipping
+CREATE EXTENSION
+
+## Step 11: run it (final pom.xml, application.properties, docs/*.md, HandbookLoader.java), normal mode
+$ ./mvnw spring-boot:run
+00:33:52.581  com.zaxxer.hikari.pool.HikariPool        HikariPool-1 - Added connection org.postgresql.jdbc.PgConnection@508ad266
+00:33:52.757  o.s.a.v.pgvector.PgVectorStore           Initializing PGVectorStore schema for table: vector_store in schema: public
+00:33:52.921  c.h.s.SpringAiChatApplication            Started SpringAiChatApplication in 1.239 seconds (process running for 1.398)
+00:33:52.989  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 2 chunks.
+00:33:53.920  c.h.spring_ai_chat.HandbookLoader        cafe-faq.md: 2 chunks
+00:33:53.922  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 3 chunks.
+00:33:53.995  c.h.spring_ai_chat.HandbookLoader        leave-policy.md: 3 chunks
+00:33:53.996  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 2 chunks.
+00:33:54.040  c.h.spring_ai_chat.HandbookLoader        shifts-and-breaks.md: 2 chunks
+00:33:54.041  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 2 chunks.
+00:33:54.087  c.h.spring_ai_chat.HandbookLoader        staff-perks.md: 2 chunks
+00:33:54.087  c.h.spring_ai_chat.HandbookLoader        Stored 9 chunks from 4 files in pgvector
+# note: the loader runs right after "Started"; read + split + embed + store took about 1.2 s on this first start (about 0.5-0.8 s on later starts).
+# note: one harmless red line on a Mac, as in episode 1: ERROR ... DnsServerAddressStreamProviders : Unable to load io.netty.resolver.dns.macos.MacOSDnsServerAddressStreamProvider ...
+
+## Step 11: look inside (second terminal, app running)
+$ PGPASSWORD=chai psql -h localhost -p 5433 -U chai -d chai
+chai=> \dt
+                 List of tables
+ Schema |         Name          | Type  | Owner 
+--------+-----------------------+-------+-------
+ public | spring_ai_chat_memory | table | chai
+ public | vector_store          | table | chai
+(2 rows)
+
+chai=> SELECT count(*) FROM vector_store;
+ count 
+-------
+     9
+(1 row)
+
+chai=> SELECT metadata->>'source' AS file, vector_dims(embedding) AS dims, left(replace(content, E'\n', ' '), 46) AS starts_with FROM vector_store ORDER BY 1, 3;
+         file         | dims |                  starts_with                   
+----------------------+------+------------------------------------------------
+ cafe-faq.md          |  768 | # Cloudberry Café: Café FAQ  Cloudberry Café i
+ cafe-faq.md          |  768 | The password is printed on every receipt. Staf
+ leave-policy.md      |  768 | # Cloudberry Café: Leave Policy  Cloudberry Ca
+ leave-policy.md      |  768 | ## Birthday day off On top of annual leave, ev
+ leave-policy.md      |  768 | Ask for leave in the BerryRota app at least 2 
+ shifts-and-breaks.md |  768 | # Cloudberry Café: Shifts and Breaks  Cloudber
+ shifts-and-breaks.md |  768 | to 19:30. Noah, the shift lead, publishes the 
+ staff-perks.md       |  768 | # Cloudberry Café: Staff Perks  Cloudberry Caf
+ staff-perks.md       |  768 | If you cycle to work, you can park your bike i
+(9 rows)
+
+chai=> \d vector_store
+                     Table "public.vector_store"
+  Column   |    Type     | Collation | Nullable |      Default       
+-----------+-------------+-----------+----------+--------------------
+ id        | uuid        |           | not null | uuid_generate_v4()
+ content   | text        |           |          | 
+ metadata  | json        |           |          | 
+ embedding | vector(768) |           |          | 
+Indexes:
+    "vector_store_pkey" PRIMARY KEY, btree (id)
+    "spring_ai_vector_index" hnsw (embedding vector_cosine_ops)
+
+chai=> \d spring_ai_chat_memory
+                      Table "public.spring_ai_chat_memory"
+     Column      |            Type             | Collation | Nullable | Default 
+-----------------+-----------------------------+-----------+----------+---------
+ conversation_id | character varying(36)       |           | not null | 
+ content         | text                        |           | not null | 
+ type            | character varying(10)       |           | not null | 
+ timestamp       | timestamp without time zone |           | not null | 
+ sequence_id     | bigint                      |           | not null | 
+(+ 2 indexes and a check constraint on type: USER, ASSISTANT, SYSTEM, TOOL)
+
+## Similarity scores (cosine similarity, as Spring AI reports it: score = 1 - cosine distance; the 4 closest chunks)
+# note: measured with the same nomic-embed-text model against the 9 stored chunks (a small script outside the app). The RAG advisor
+# keeps only chunks with a score of 0.5 or more (similarityThreshold 0.5), at most 4 (topK 4).
+What does our company's leave policy say?
+   0.718  leave-policy.md        # Cloudberry Café: Leave Policy  Cloudbe
+   0.635  leave-policy.md        Ask for leave in the BerryRota app at le
+   0.615  leave-policy.md        ## Birthday day off On top of annual lea
+   0.547  shifts-and-breaks.md   to 19:30. Noah, the shift lead, publishe
+Who is Pepper at Cloudberry Café?
+   0.821  cafe-faq.md            # Cloudberry Café: Café FAQ  Cloudberry 
+   0.698  shifts-and-breaks.md   # Cloudberry Café: Shifts and Breaks  Cl
+   0.667  staff-perks.md         # Cloudberry Café: Staff Perks  Cloudber
+   0.604  leave-policy.md        # Cloudberry Café: Leave Policy  Cloudbe
+How many days of annual leave do I get?
+   0.743  leave-policy.md        # Cloudberry Café: Leave Policy  Cloudbe
+   0.725  leave-policy.md        ## Birthday day off On top of annual lea
+   0.621  leave-policy.md        Ask for leave in the BerryRota app at le
+   0.530  shifts-and-breaks.md   to 19:30. Noah, the shift lead, publishe
+How much time off do I get?
+   0.635  leave-policy.md        # Cloudberry Café: Leave Policy  Cloudbe
+   0.635  leave-policy.md        ## Birthday day off On top of annual lea
+   0.592  leave-policy.md        Ask for leave in the BerryRota app at le
+   0.569  shifts-and-breaks.md   to 19:30. Noah, the shift lead, publishe
+What is a Java record?
+   0.406  shifts-and-breaks.md   to 19:30. Noah, the shift lead, publishe
+   0.403  leave-policy.md        # Cloudberry Café: Leave Policy  Cloudbe
+   0.399  shifts-and-breaks.md   # Cloudberry Café: Shifts and Breaks  Cl
+   0.382  leave-policy.md        ## Birthday day off On top of annual lea
+How do I write a for loop in Java?
+   0.432  leave-policy.md        ## Birthday day off On top of annual lea
+   0.409  shifts-and-breaks.md   to 19:30. Noah, the shift lead, publishe
+   0.385  staff-perks.md         If you cycle to work, you can park your 
+   0.381  leave-policy.md        # Cloudberry Café: Leave Policy  Cloudbe
+What is a variable?
+   0.441  cafe-faq.md            # Cloudberry Café: Café FAQ  Cloudberry 
+   0.423  staff-perks.md         # Cloudberry Café: Staff Perks  Cloudber
+   0.422  leave-policy.md        # Cloudberry Café: Leave Policy  Cloudbe
+   0.414  shifts-and-breaks.md   # Cloudberry Café: Shifts and Breaks  Cl
+Can I bring my dog to work?
+   0.550  staff-perks.md         If you cycle to work, you can park your 
+   0.534  staff-perks.md         # Cloudberry Café: Staff Perks  Cloudber
+   0.529  shifts-and-breaks.md   to 19:30. Noah, the shift lead, publishe
+   0.502  shifts-and-breaks.md   # Cloudberry Café: Shifts and Breaks  Cl
+How many days of leave do interns get?
+   0.661  leave-policy.md        # Cloudberry Café: Leave Policy  Cloudbe
+   0.644  leave-policy.md        ## Birthday day off On top of annual lea
+   0.616  leave-policy.md        Ask for leave in the BerryRota app at le
+   0.555  shifts-and-breaks.md   to 19:30. Noah, the shift lead, publishe
+Who won the 2022 football World Cup?
+   0.398  leave-policy.md        # Cloudberry Café: Leave Policy  Cloudbe
+   0.385  staff-perks.md         If you cycle to work, you can park your 
+   0.384  cafe-faq.md            The password is printed on every receipt
+   0.369  leave-policy.md        ## Birthday day off On top of annual lea
+What's my name?
+   0.380  cafe-faq.md            # Cloudberry Café: Café FAQ  Cloudberry 
+   0.349  leave-policy.md        ## Birthday day off On top of annual lea
+   0.343  staff-perks.md         If you cycle to work, you can park your 
+   0.334  staff-perks.md         # Cloudberry Café: Staff Perks  Cloudber
+My name is Emma.
+   0.448  staff-perks.md         If you cycle to work, you can park your 
+   0.416  leave-policy.md        Ask for leave in the BerryRota app at le
+   0.409  shifts-and-breaks.md   to 19:30. Noah, the shift lead, publishe
+   0.401  leave-policy.md        ## Birthday day off On top of annual lea
+Can I have a free coffee?
+   0.699  staff-perks.md         # Cloudberry Café: Staff Perks  Cloudber
+   0.602  leave-policy.md        # Cloudberry Café: Leave Policy  Cloudbe
+   0.597  staff-perks.md         If you cycle to work, you can park your 
+   0.589  shifts-and-breaks.md   # Cloudberry Café: Shifts and Breaks  Cl
+When is the team breakfast?
+   0.743  staff-perks.md         If you cycle to work, you can park your 
+   0.556  leave-policy.md        # Cloudberry Café: Leave Policy  Cloudbe
+   0.550  shifts-and-breaks.md   # Cloudberry Café: Shifts and Breaks  Cl
+   0.549  staff-perks.md         # Cloudberry Café: Staff Perks  Cloudber
+# note: handbook questions: best score 0.53-0.82; Java and other questions: best score 0.38-0.45, so 0.5 separates them.
+
+## Step 13: ask Chai about the handbook (final code), normal mode
+Chat page, 4 sessions: the leave policy, Pepper, a Java question, and a question the handbook doesn't answer (step 14).
+  session A:
+   What does our company's leave policy say?  (first words 3.08 s, done 4.50 s)
+      Our café gives you 25 days of annual leave plus one day off for your birthday. You can take up to five extra days into next year but only if they are used by March 31st. Ask Olivia or Noah about leave and make sure to apply at least two weeks before your shift starts.
+   Who is Pepper at Cloudberry Café?  (first words 0.84 s, done 2.12 s)
+      Pepper is the café's ginger cat who sleeps in the window seat. You are never allowed to feed her from the menu or let her go behind the counter. She is just a friendly friend of the staff, not a person you can talk to about work.
+   What is a Java record?  (first words 0.50 s, done 1.30 s)
+      A Java record is a simple way to hold data like a student name and age without writing extra code. It automatically creates a constructor that sets these values when you make the object. Here is one small example of how it works:
+      
+      public record Student(String name, int age) {}
+   Can I bring my dog to work?  (first words 0.72 s, done 1.31 s)
+      I don't know if dogs are allowed at Cloudberry Café because the handbook doesn't mention pets. You should ask Noah for the latest rules since shift details can change.
+  session B:
+   What does our company's leave policy say?  (first words 0.39 s, done 1.26 s)
+      Our company gives full-time staff 25 annual leave days and 10 sick leave days each year. You can carry over some unused annual days, but you must use them by March 31st. Ask for leave at least two weeks before your shift starts.
+   Who is Pepper at Cloudberry Café?  (first words 0.82 s, done 1.52 s)
+      Pepper is a ginger cat who sleeps in the window seat. He is allowed only there and not behind the counter. You must never feed him from the menu.
+   What is a Java record?  (first words 0.50 s, done 1.04 s)
+      A Java record is a simple class that stores data fields automatically. It generates getters for every field so you can read their values easily. Here is an example of one:
+      
+      public record Student(String name, int age, String grade) {}
+   Can I bring my dog to work?  (first words 0.72 s, done 1.54 s)
+      I do not know if your dog is allowed at Cloudberry Café. The handbook only mentions policies for bikes and staff perks, but it does not mention pets. You should ask Noah about bringing animals to the shop.
+  session C:
+   What does our company's leave policy say?  (first words 0.39 s, done 1.54 s)
+      Our café gives every full-time staff 25 days of paid leave each year, plus one day off for your birthday. You can also take 10 days of sick leave if you feel unwell. To ask for time off, call your shift lead or use the BerryRota app at least two weeks in advance.
+   Who is Pepper at Cloudberry Café?  (first words 0.90 s, done 1.68 s)
+      Pepper is our café's ginger cat who sleeps in the window seat. He is never allowed behind the counter or in the kitchen, and you should not feed him from the menu.
+   What is a Java record?  (first words 0.55 s, done 1.70 s)
+      A Java record is a simple way to group related data together automatically. It creates an immutable object that stores fields and adds methods like getters right away. Here is a small example:
+      
+      public class Employee { public final String name; public final int age; public Employee(String name, int age) { this.name = name; this.age = age; } }
+   Can I bring my dog to work?  (first words 0.71 s, done 1.77 s)
+      Yes, you can bring your dog to work as Cloudberry Café is a made-up coffee shop for the Spring AI tutorial. There is no specific rule mentioned about pets in the handbook. Please confirm if this is allowed by checking with Noah or another team member.
+  session D:
+   What does our company's leave policy say?  (first words 0.39 s, done 1.74 s)
+      Your team gets 25 days of paid annual leave plus one day off for your birthday each year. You can carry over up to five unused leave days into the next year, but they must be used by March 31st. To ask for time off, you need to request it in the BerryRota app at least two weeks before.
+   Who is Pepper at Cloudberry Café?  (first words 1.01 s, done 1.77 s)
+      Pepper is a ginger cat who sleeps in the window seat. He is never allowed behind the counter or in the kitchen. Do not feed him from the menu.
+   What is a Java record?  (first words 0.50 s, done 1.15 s)
+      A Java record is a special class that automatically creates simple fields and a constructor for you, making your code shorter and safer. For example, this one line defines a `Point` record with two numbers:
+      
+      public record Point(int x, int y) {}
+   Can I bring my dog to work?  (first words 0.72 s, done 1.55 s)
+      The handbook does not mention your own pet policy. It only mentions that dogs are allowed in the café during opening hours, and there is no rule about bringing them to work. I am not sure if you can bring your dog.
+# note: leave policy: 4 of 4 answered from the handbook (25 days, birthday off, carry over 5 days until 31 March, 2 weeks ahead in BerryRota).
+#   Small mix-ups in 2 of 4: A "Ask Olivia or Noah" (only Olivia approves leave); C "call your shift lead or use the BerryRota app"
+#   (calling the shift lead is the sick-leave rule). B and A also say "two weeks before your shift starts" (the handbook: "2 weeks before").
+# note: Pepper: 4 of 4 right (the café's ginger cat in the window seat).
+# note: "What is a Java record?": no chunk reaches 0.5, so the question goes through unchanged and Chai answers as a Java tutor, 4 of 4
+#   (C showed a plain class instead of a record: a Java mistake, not a RAG one).
+
+## Step 13: memory still works (the advisor stores the plain question, not the handbook text), normal mode
+  session A:
+   My name is Emma. I work at Cloudberry Café.  (first words 1.24 s, done 2.05 s)
+      Emma, welcome to Cloudberry Café! As a team member, you get 25 paid annual leave days each year. You can carry over up to five unused days into the next year.
+   How many days of annual leave do I get?  (first words 0.77 s, done 1.55 s)
+      You get 25 paid annual leave days per year. You can carry over up to five unused days into the next year. Those extra days must be used by March 31st or you lose them.
+   What's my name?  (first words 0.50 s, done 0.77 s)
+      Your name is Emma, and you work at Cloudberry Café. You get 25 paid annual leave days each year.
+  session B:
+   My name is Emma. I work at Cloudberry Café.  (first words 0.33 s, done 0.66 s)
+      Hello Emma! Are you a full-time or part-time staff member? This determines how many days of annual leave you get each year.
+   How many days of annual leave do I get?  (first words 0.73 s, done 1.81 s)
+      As a full-time team member at Cloudberry Café, you get 25 paid days of annual leave each year. Part-time staff receive fewer days based on their working hours. You may carry over up to 5 unused days into the next calendar year.
+   What's my name?  (first words 0.66 s, done 0.97 s)
+      Your name is Emma, and you work at Cloudberry Café. I am Chai, your Java tutor. We can start learning when you are ready!
+$ PGPASSWORD=chai psql -h localhost -p 5433 -U chai -d chai -c "SELECT conversation_id, type, length(content), left(replace(content,E'\n',' '),70) FROM spring_ai_chat_memory ORDER BY timestamp DESC, sequence_id DESC LIMIT 8;"
+           conversation_id            |   type    | length |                                  left                                  
+--------------------------------------+-----------+--------+------------------------------------------------------------------------
+ c16f5c1f-d12c-459c-9383-ef8af2db3d98 | ASSISTANT |    121 | Your name is Emma, and you work at Cloudberry Café. I am Chai, your Ja
+ c16f5c1f-d12c-459c-9383-ef8af2db3d98 | USER      |     15 | What's my name?
+ c16f5c1f-d12c-459c-9383-ef8af2db3d98 | ASSISTANT |    227 | As a full-time team member at Cloudberry Café, you get 25 paid days of
+ c16f5c1f-d12c-459c-9383-ef8af2db3d98 | USER      |     39 | How many days of annual leave do I get?
+ c16f5c1f-d12c-459c-9383-ef8af2db3d98 | ASSISTANT |    123 | Hello Emma! Are you a full-time or part-time staff member? This determ
+ c16f5c1f-d12c-459c-9383-ef8af2db3d98 | USER      |     43 | My name is Emma. I work at Cloudberry Café.
+ 899612e8-1bb1-4b52-9163-9f52186854a8 | ASSISTANT |     96 | Your name is Emma, and you work at Cloudberry Café. You get 25 paid an
+ 899612e8-1bb1-4b52-9163-9f52186854a8 | USER      |     15 | What's my name?
+(8 rows)
+# note: the USER rows are the plain questions (15 and 39 characters), not the question plus the handbook chunks.
+
+## The memory now lives in PostgreSQL: it survives a restart (curl, fixed chat ids), normal mode
+$ curl "http://localhost:8080/stream?q=My%20name%20is%20Emma.&chatId=emma-restart"
+Hi Emma! I am happy to teach you Java today.
+Let's start by learning how to print your name.
+Here is a simple method: public static void main(String[] args) { System.out.println("Hello Emma!"); }
+(Ctrl+C, ./mvnw spring-boot:run)
+00:37:02.998  com.zaxxer.hikari.pool.HikariPool        HikariPool-1 - Added connection org.postgresql.jdbc.PgConnection@d2708a7
+00:37:03.156  o.s.a.v.pgvector.PgVectorStore           Initializing PGVectorStore schema for table: vector_store in schema: public
+00:37:03.290  c.h.s.SpringAiChatApplication            Started SpringAiChatApplication in 1.172 seconds (process running for 1.32)
+00:37:03.356  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 2 chunks.
+00:37:03.623  c.h.spring_ai_chat.HandbookLoader        cafe-faq.md: 2 chunks
+00:37:03.624  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 3 chunks.
+00:37:03.692  c.h.spring_ai_chat.HandbookLoader        leave-policy.md: 3 chunks
+00:37:03.693  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 2 chunks.
+00:37:03.743  c.h.spring_ai_chat.HandbookLoader        shifts-and-breaks.md: 2 chunks
+00:37:03.744  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 2 chunks.
+00:37:03.793  c.h.spring_ai_chat.HandbookLoader        staff-perks.md: 2 chunks
+00:37:03.793  c.h.spring_ai_chat.HandbookLoader        Stored 9 chunks from 4 files in pgvector
+$ curl "http://localhost:8080/stream?q=What%27s%20my%20name%3F&chatId=emma-restart"
+My name is Chai, and I am your friendly Java tutor.
+I do not know your name from this chat because I cannot remember it between messages.
+But we can easily store names in a variable in Java like this: String myName = "Emma"; System.out.println(myName);
+# note: the 4 messages ARE in the database (USER "My name is Emma." / ASSISTANT / USER "What's my name?" / ASSISTANT, sequence 0-3),
+#   so the history was there; the small model just didn't use it this time.
+Without a restart, 3 more ids (r1, r2, r3): "My name is Emma." then "What's my name?":
+[r1] Your name is Emma. In that code, I just used your name as a variable so the program says it out loud. If you run it exactly like that, it will print "My name is Emma".
+[r2] Your name is Emma.
+I remember that from our first conversation.
+We can keep practicing together whenever you are ready.
+[r3] Your name is Emma. I remember that from our conversation. Let me know if you have another question!
+Then 4 ids (s1-s4): "My name is Emma.", restart, "What's my name?":
+00:37:47.820  com.zaxxer.hikari.pool.HikariPool        HikariPool-1 - Added connection org.postgresql.jdbc.PgConnection@14b4340c
+00:37:47.983  o.s.a.v.pgvector.PgVectorStore           Initializing PGVectorStore schema for table: vector_store in schema: public
+00:37:48.119  c.h.s.SpringAiChatApplication            Started SpringAiChatApplication in 1.161 seconds (process running for 1.308)
+00:37:48.183  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 2 chunks.
+00:37:48.456  c.h.spring_ai_chat.HandbookLoader        cafe-faq.md: 2 chunks
+00:37:48.457  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 3 chunks.
+00:37:48.540  c.h.spring_ai_chat.HandbookLoader        leave-policy.md: 3 chunks
+00:37:48.541  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 2 chunks.
+00:37:48.591  c.h.spring_ai_chat.HandbookLoader        shifts-and-breaks.md: 2 chunks
+00:37:48.592  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 2 chunks.
+00:37:48.633  c.h.spring_ai_chat.HandbookLoader        staff-perks.md: 2 chunks
+00:37:48.633  c.h.spring_ai_chat.HandbookLoader        Stored 9 chunks from 4 files in pgvector
+[s1] My name is Chai, and your name is Emma. You can see it printed in the code example above. Let's try printing something else next.
+[s2] Your name is Emma. I remember you introduced yourself right away. Would you like to try using that name in a Java program?
+[s3] Your name is Emma. I will call you that in all our chats. How can I help you today with Java?
+[s4] Your name is Emma.
+I am glad we are learning together as friends.
+Let us write our very first Java program soon.
+# note: after a restart: 4 of 4 in the s-series; 4 of 5 counting the first emma-restart try.
+
+## Step 14: the honesty test (final code), normal mode
+"How many days of leave do interns get?" (the handbook only covers full-time and part-time team members), 4 sessions:
+  session A:
+   How many days of leave do interns get?  (first words 1.08 s, done 2.08 s)
+      I don't know how many days of leave interns get because the handbook only mentions full-time and part-time team members. The text does not say anything about interns. I cannot answer this question from the information you gave me.
+  session B:
+   How many days of leave do interns get?  (first words 0.33 s, done 0.78 s)
+      Interns are not mentioned in the handbook, so I do not know how much leave they get. The rules only talk about full-time and part-time team members.
+  session C:
+   How many days of leave do interns get?  (first words 0.33 s, done 0.61 s)
+      Interns are not mentioned in the policy document I have. I only know about full-time and part-time members.
+  session D:
+   How many days of leave do interns get?  (first words 0.33 s, done 0.66 s)
+      The handbook only talks about full-time and part-time staff. I don't have any rules for interns here. Please ask someone else for more help.
+# note: interns: 4 of 4 said the handbook doesn't say.
+"Can I bring my dog to work?" (not in the handbook; best score 0.550, so 4 chunks about perks and shifts were sent along): see step 13,
+sessions A-D, 4th question.
+# note: dog: 2 of 4 honest (A, B: "I don't know ... the handbook doesn't mention pets"); C: "Yes, you can bring your dog to work ..."
+#   then "There is no specific rule ... Please confirm"; D invented a rule: "It only mentions that dogs are allowed in the café during
+#   opening hours" (the handbook says no such thing). A small model doesn't always follow the "say you don't know" rule.
+
+## CPU only (./mvnw spring-boot:run -Dspring-boot.run.arguments=--spring.ai.ollama.chat.num-gpu=0), final code
+00:38:04.038  com.zaxxer.hikari.pool.HikariPool        HikariPool-1 - Added connection org.postgresql.jdbc.PgConnection@71936a92
+00:38:04.206  o.s.a.v.pgvector.PgVectorStore           Initializing PGVectorStore schema for table: vector_store in schema: public
+00:38:04.341  c.h.s.SpringAiChatApplication            Started SpringAiChatApplication in 1.248 seconds (process running for 1.407)
+00:38:04.410  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 2 chunks.
+00:38:04.955  c.h.spring_ai_chat.HandbookLoader        cafe-faq.md: 2 chunks
+00:38:04.956  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 3 chunks.
+00:38:05.022  c.h.spring_ai_chat.HandbookLoader        leave-policy.md: 3 chunks
+00:38:05.023  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 2 chunks.
+00:38:05.073  c.h.spring_ai_chat.HandbookLoader        shifts-and-breaks.md: 2 chunks
+00:38:05.074  o.s.a.transformer.splitter.TextSplitter  Splitting up document into 2 chunks.
+00:38:05.130  c.h.spring_ai_chat.HandbookLoader        staff-perks.md: 2 chunks
+00:38:05.130  c.h.spring_ai_chat.HandbookLoader        Stored 9 chunks from 4 files in pgvector
+  session A:
+   What does our company's leave policy say?  (first words 8.71 s, done 12.89 s)
+      Our annual leave is 25 days a year for full-time staff. You can swap shifts in the BerryRota app with approval from Noah. Sick leave is 10 days, and you need a doctor's note after three days.
+   Who is Pepper at Cloudberry Café?  (first words 8.01 s, done 12.03 s)
+      Pepper is the café's ginger cat who sleeps in the window seat. He is never allowed behind the counter or in the kitchen, and you should not feed him from the menu.
+   What is a Java record?  (first words 7.69 s, done 12.57 s)
+      A Java record is a simple class that holds data with fields automatically generated by the compiler. It makes creating objects for data structures quick and easy. Here is a small example:
+      
+      class Person {
+          public final String name;
+          public final int age;
+      }
+   How many days of leave do interns get?  (first words 12.56 s, done 16.30 s)
+      The handbook does not mention how many days of leave interns receive. It only lists policies for full-time and part-time team members. I cannot answer this question without more information.
+$ ollama ps
+NAME                       ID              SIZE      PROCESSOR    CONTEXT    UNTIL              
+qwen3.5:4b                 d8b0f5e9760c    3.9 GB    100% CPU     8192       4 minutes from now    
+nomic-embed-text:latest    0a109f422b47    370 MB    100% GPU     2048       4 minutes from now    
+# note: the chat model ran 100% on the CPU; the small embedding model stayed on the GPU (we also tried
+#   --spring.ai.ollama.embedding.num-gpu=0: no effect on this version). Same behaviour as normal mode, about 8-13 s to the first words.
+# note: cpu-A leave answer mixes in "You can swap shifts in the BerryRota app with approval from Noah" (a shifts rule, true but not leave);
+#   cpu-A Java answer shows a plain class instead of a record.
+
+## Summary (qwen3.5:4b, think=false, nomic-embed-text, pgvector, threshold 0.5, top 4)
+| Test | Episode 3 code | Episode 4 code |
+|---|---|---|
+| "What does our company's leave policy say?" | didn't know, 4 of 4 | answered from the handbook, 4 of 4 (small mix-ups in 2) |
+| "Who is Pepper at Cloudberry Café?" | invented, 4 of 4 | the café's cat, 4 of 4 |
+| "What is a Java record?" | (not tested) | answered as a Java tutor, 4 of 4 |
+| "How many days of leave do interns get?" | (not tested) | "the handbook doesn't say", 4 of 4 |
+| "Can I bring my dog to work?" | (not tested) | honest 2 of 4, hedged 1, invented 1 |
+| Name remembered after a restart | (episode 3: 4 of 4 with H2) | 4 of 5 (memory now in PostgreSQL) |
+| Time to first words, normal | 0.33-3.1 s | 0.33-3.1 s (the first question after a start loads the model) |
+| Time to first words, CPU only (chat model) | | 7.7-12.6 s |
+All apps stopped afterwards; ollama stop qwen3.5:4b.
+
+## One more thing (teaser for episode 5): "Please book me a day off next Friday." (episode 4 code, normal mode, 4 sessions)
+  session A:
+   Please book me a day off next Friday.  (first words 2.61 s, done 5.14 s)
+      I cannot book your leave because I am an AI tutor, not the café manager. You must ask Olivia to approve your leave request in the BerryRota app at least two weeks before next Friday. Here is how you can ask her using plain text.
+      
+      ```java
+      public String askForLeave(String shiftDate) {
+        return "Hi Olivia, I would like to request a day off on " + shiftDate + ". Can you please approve this in the BerryRota app?";
+      }
+      ```
+  session B:
+   Please book me a day off next Friday.  (first words 0.33 s, done 0.91 s)
+      Book your leave in the BerryRota app at least two weeks before. Olivia, the café manager, must approve it. Ask her for help if you need guidance.
+  session C:
+   Please book me a day off next Friday.  (first words 0.33 s, done 0.81 s)
+      You can book leave in the BerryRota app, but you must ask at least two weeks before next Friday. The café manager Olivia will approve your request. You might need to wait if many people want leave at the same time.
+  session D:
+   Please book me a day off next Friday.  (first words 0.45 s, done 1.85 s)
+      I cannot book your day off because I am not authorized to approve leave requests. You must ask for it in the BerryRota app at least two weeks before Friday. Olivia, the café manager, will need to approve your request.
+# Chai could not book the day off in 4 of 4 (it has no tools); it told how to ask in the BerryRota app (Olivia approves). The video reads session D.
