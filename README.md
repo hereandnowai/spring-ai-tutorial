@@ -14,7 +14,7 @@ even without a graphics card**, with a small open model served by [Ollama](https
 | 2 | A smarter chatbot: system prompt, prompt templates and a quiz with structured output ([video](https://youtu.be/ZN-pDVtrzoU)) | [02-smarter-chatbot](02-smarter-chatbot) |
 | 3 | Chatbot memory: chat memory advisor, conversation IDs, JDBC + H2 ([video](https://youtu.be/uhmX_H_6D8U)) | [03-chatbot-memory](03-chatbot-memory) |
 | 4 | Your chatbot answers from your documents: RAG with PostgreSQL + pgvector ([video](https://youtu.be/LhRy7ufcdJs)) | [04-chatbot-documents](04-chatbot-documents) |
-| 5 | Tool calling: let the model call your Java methods | coming soon |
+| 5 | Chatbot tools: the model calls your Java methods with @Tool, and Java checks the rules ([video](https://youtu.be/E3YbJDOmp7g)) | [05-chatbot-tools](05-chatbot-tools) |
 | 6 | MCP: build an MCP server and client | coming soon |
 | 7 | Agents with Spring AI | coming soon |
 | 8 | Testing and observability | coming soon |
@@ -43,7 +43,7 @@ cd spring-ai-tutorial/01-first-ai-chatbot/spring-ai-chat
 curl "localhost:8080/chat?q=What%20is%20Spring%20AI%3F"
 ```
 
-Open the folder in VS Code, IntelliJ IDEA or your favourite editor. Each episode's `README.md` walks through every step.
+Open the folder in VS Code, IntelliJ IDEA or your favorite editor. Each episode's `README.md` walks through every step.
 
 **Tested with:** Spring AI 2.1, Spring Boot 4.2, Java 21, Ollama with `qwen3.5:4b` (also CPU-only).
 Got a strong GPU? Try a bigger model such as `qwen3.5:9b` by changing `spring.ai.ollama.chat.model`.
