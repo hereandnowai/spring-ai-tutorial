@@ -15,7 +15,7 @@ even without a graphics card**, with a small open model served by [Ollama](https
 | 3 | Chatbot memory: chat memory advisor, conversation IDs, JDBC + H2 ([video](https://youtu.be/uhmX_H_6D8U)) | [03-chatbot-memory](03-chatbot-memory) |
 | 4 | Your chatbot answers from your documents: RAG with PostgreSQL + pgvector ([video](https://youtu.be/LhRy7ufcdJs)) | [04-chatbot-documents](04-chatbot-documents) |
 | 5 | Chatbot tools: the model calls your Java methods with @Tool, and Java checks the rules ([video](https://youtu.be/E3YbJDOmp7g)) | [05-chatbot-tools](05-chatbot-tools) |
-| 6 | MCP: build an MCP server and client | coming soon |
+| 6 | MCP: build an MCP server and client ([video](https://youtu.be/NmkWL6GTLeU)) | [06-chatbot-mcp](06-chatbot-mcp) |
 | 7 | Agents with Spring AI | coming soon |
 | 8 | Testing and observability | coming soon |
 | 9 | Spring AI vs LangChain4j (tested) | coming soon |
